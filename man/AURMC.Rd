@@ -15,7 +15,8 @@ AURMC(
   status_name = "status",
   tau = NULL,
   time_name = "time",
-  value_name = "value"
+  value_name = "value",
+  km_correction = FALSE
 )
 }
 \arguments{
@@ -44,6 +45,10 @@ an observation-terminating event, either censoring or death.}
 \item{time_name}{Name of column containing the observation time.}
 
 \item{value_name}{Name of the column containing the measurement.}
+
+\item{km_correction}{If TRUE, use the exact Kaplan-Meier product derivative
+on the integration grid for Wald and multiplier inference. The default
+FALSE uses the small-hazard approximation.}
 }
 \value{
 A data.frame containing the method, truncation time, area estimate,
@@ -51,6 +56,11 @@ standard error, confidence limits, and p-value.
 }
 \description{
 Area Under the Repeated Measures Curve
+}
+\details{
+The correction accounts for the size of each terminal-event jump
+in the survival part of the influence function. The area estimate is the
+same under both choices.
 }
 \examples{
 example_data <- data.frame(

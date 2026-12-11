@@ -62,3 +62,25 @@ test_that("Test integration method.", {
   expect_equal(obs$auc[1], exp)
   
 })
+
+test_that("The plotting grid excludes outcomes after an off-grid censoring time", {
+  data <- data.frame(
+    idx = rep(1:3, each = 2), arm = rep(c(0, 0, 1), each = 2),
+    time = c(0, 0.75, 0, 2, 0, 2), status = rep(c(1, 0), 3),
+    value = rep(c(10, 1, 5), each = 2)
+  )
+  requested <- c(0, 1, 2)
+  with_endpoint <- c(0, 0.75, 1, 2)
+  plot <- PlotTwoSample(data, tau = 2, eval_pts = 3, x_breaks = requested, show_nar = FALSE)
+  plot_with_endpoint <- PlotTwoSample(
+    data, tau = 2, eval_pts = 3, x_breaks = with_endpoint, show_nar = FALSE
+  )
+  reference <- subset(plot$layers[[1L]]$data, arm == "Ctrl")
+  reference_with_endpoint <- subset(plot_with_endpoint$layers[[1L]]$data, arm == "Ctrl")
+
+  expect_equal(reference$time, requested)
+  expect_equal(reference$nar, c(2, 1, 1))
+  expect_equal(reference$exp, c(5.5, 1, 1))
+  expect_equal(reference_with_endpoint$exp, c(5.5, 5.5, 1, 1))
+  expect_equal(reference$exp, reference_with_endpoint$exp[reference_with_endpoint$time %in% requested])
+})

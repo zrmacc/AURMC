@@ -245,3 +245,74 @@ test_that("Calculation of influence function respects integration method.", {
   }
   
 })
+
+test_that("Corrected influence agrees with finite differences of the weighted estimator", {
+  # At time 1 there are two deaths and one censoring. Later follow-up gives
+  # both hazard jumps a nonzero tail for the longer truncation times.
+  data <- data.frame(
+    idx = rep(1:6, c(2, 3, 2, 3, 3, 3)),
+    time = c(0, 1, 0, 0.4, 1, 0, 1, 0, 0.7, 2.15, 0, 1.5, 3, 0, 1, 2.5),
+    status = c(1, 2, 1, 1, 2, 1, 0, 1, 1, 2, 1, 1, 0, 1, 1, 0),
+    value = c(3, 4, 2, 3, 5, 4, NA, 1, 4, 6, 2, 2.5, NA, 5, 4, 3)
+  )
+  end <- data[data$status != 1, ]
+  n <- nrow(end)
+  uniform <- rep(1 / n, n)
+  epsilon <- 1e-5
+
+  for (tau in c(1, 1.2, 2.4, 3)) {
+    grid <- sort(unique(c(data$time[data$time <= tau], tau)))
+    at_risk <- outer(end$time, grid, ">=")
+    deaths <- outer(end$time, grid, "==") & end$status == 2
+    carried <- matrix(0, n, length(grid))
+    for (i in seq_len(n)) {
+      observed <- data[data$idx == i & !is.na(data$value), ]
+      for (j in which(at_risk[i, ])) {
+        carried[i, j] <- tail(observed$value[observed$time <= grid[j]], 1L)
+      }
+    }
+
+    for (method in c("left", "right", "trapezoid")) {
+      # Evaluate the weighted estimator directly on a fixed grid.
+      weighted_area <- function(weight) {
+        risk <- drop(weight %*% at_risk)
+        hazard <- drop(weight %*% deaths) / risk
+        surv <- c(1, cumprod(1 - hazard)[-length(grid)])
+        curve <- surv * drop(weight %*% carried) / risk
+        left <- head(curve, -1L)
+        right <- tail(curve, -1L)
+        heights <- switch(method, left = left, right = right, trapezoid = (left + right) / 2)
+        return(sum(diff(grid) * heights))
+      }
+      derivative <- vapply(seq_len(n), function(i) {
+        direction <- -uniform
+        direction[i] <- direction[i] + 1
+        upper <- weighted_area(uniform + epsilon * direction)
+        lower <- weighted_area(uniform - epsilon * direction)
+        return((upper - lower) / (2 * epsilon))
+      }, numeric(1))
+
+      args <- c(as.list(data), list(trunc_time = tau, int_method = method, km_correction = TRUE))
+      fit <- do.call(AURMCFitR, args)
+      dense <- do.call(InfluenceR, args)
+      expect_equal(fit$auc, weighted_area(uniform), tolerance = 1e-12)
+      expect_equal(as.numeric(fit$psi), derivative, tolerance = 1e-7)
+      expect_equal(dense$psi, derivative, tolerance = 1e-7)
+      expect_equal(as.numeric(fit$psi), dense$psi, tolerance = 1e-12)
+    }
+  }
+})
+
+test_that("An absorbing jump at the final grid point has no later survival contribution", {
+  data <- data.frame(
+    idx = rep(1:3, each = 2), time = rep(0:1, 3),
+    status = rep(c(1, 2), 3), value = 1:6
+  )
+  default <- AURMC(data, perturbations = 31L)
+  corrected <- AURMC(data, perturbations = 31L, km_correction = TRUE)
+  dense <- with(data, InfluenceR(idx, status, time, 1, value, km_correction = TRUE))
+
+  expect_identical(corrected, default)
+  expect_equal(dense$i1, rep(0, 3L))
+  expect_true(all(is.finite(dense$psi)))
+})

@@ -4,7 +4,15 @@
 \alias{InfluenceR}
 \title{Influence Function R}
 \usage{
-InfluenceR(idx, status, time, trunc_time, value, int_method = "trapezoid")
+InfluenceR(
+  idx,
+  status,
+  time,
+  trunc_time,
+  value,
+  int_method = "trapezoid",
+  km_correction = FALSE
+)
 }
 \arguments{
 \item{idx}{Unique subject index.}
@@ -19,6 +27,8 @@ to the maximum evaluation time.}
 \item{value}{Observation value.}
 
 \item{int_method}{Integration method, selected from "left", "right", "trapezoid".}
+
+\item{km_correction}{Use the exact Kaplan-Meier product derivative?}
 }
 \value{
 Data.frame.

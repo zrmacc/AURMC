@@ -188,33 +188,36 @@ InputCheck <- function(data, check_arm = FALSE, require_end = TRUE) {
 #' Introduce a censoring after the last event if no observation
 #' terminating event is present.
 #' 
-#' @param data Data.frame.
-#' @return None.
+#' @param data Data.frame with standardized column names.
+#' @return Data.frame with any added censoring records.
 CensorAfterLast <- function(data) {
   ValidateCoreInput(data, check_arm = "arm" %in% names(data))
-  data <- data[order(data$idx, data$time), , drop = FALSE]
+
+  # Preserve the subject order of split() and chronological order within each
+  # subject, including the original row order within time ties.
+  rows <- order(data$idx, data$time)
+  group <- as.integer(as.factor(data$idx[rows]))
+  by_group <- order(group, method = "radix")
+  data <- data[rows[by_group], , drop = FALSE]
+  group <- group[by_group]
+
+  n <- max(group)
+  ended <- logical(n)
+  ended[group[data$status != 1]] <- TRUE
+  needs_censor <- !ended[group]
+  if (any(needs_censor)) {
+    # As with which.max() within a subject, copy the first row at the last time.
+    last_time <- numeric(n)
+    last <- !duplicated(group, fromLast = TRUE)
+    last_time[group[last]] <- data$time[last]
+    candidates <- which(needs_censor & data$time == last_time[group])
+    copy <- candidates[!duplicated(group[candidates])]
+    added <- data[copy, , drop = FALSE]
+    added$status <- 0
+    added$time <- added$time + 1e-4
+    data <- rbind(data, added)
+    data <- data[order(c(group, group[copy]), method = "radix"), , drop = FALSE]
+  }
   rownames(data) <- NULL
-  
-  split_data <- split(x = data, f = data$idx)
-  formatted_data <- lapply(split_data, function(df) {
-    
-    obs_end <- (df$status == 0 | df$status == 2)
-    any_obs_end <- any(obs_end)
-    
-    if (any_obs_end) {
-      return(df)
-    }
-    
-    # Add censoring record.
-    last_row <- df[which.max(df$time), , drop = FALSE]
-    last_row$status <- 0
-    last_row$time <- last_row$time + 1e-4
-    df <- rbind(df, last_row)
-    return(df)
-    
-  })
-  
-  out <- do.call(rbind, formatted_data)
-  rownames(out) <- NULL
-  return(out)
+  data
 }

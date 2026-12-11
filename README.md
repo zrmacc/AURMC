@@ -6,7 +6,7 @@
 [![R-CMD-check](https://github.com/zrmacc/AURMC/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/zrmacc/AURMC/actions/workflows/R-CMD-check.yaml)
 <!-- badges: end -->
 
-Zachary R. McCaw <br> Updated: 2026-10-06
+Zachary R. McCaw <br> Updated: 2026-12-10
 
 ## Description
 
@@ -158,6 +158,29 @@ AURMC::AURMC(data, tau = 2.0)
 
     ##       method tau      auc        se     lower    upper          p
     ## 1 asymptotic   2 1.234052 0.2420008 0.7597394 1.708365 3.4078e-07
+
+### Tied terminal events
+
+Use `km_correction = TRUE` when a substantial fraction of the risk set
+has a terminal event at the same recorded time. Here, two of four
+subjects die at time 1. The correction affects the standard error while
+preserving the area estimate.
+
+``` r
+tied <- data.frame(
+  idx = rep(1:4, each = 2),
+  time = c(0, 1, 0, 1, 0, 2, 0, 2),
+  status = c(1, 2, 1, 2, 1, 0, 1, 0),
+  value = 1
+)
+default <- AURMC::AURMC(tied, tau = 2)
+corrected <- AURMC::AURMC(tied, tau = 2, km_correction = TRUE)
+rbind(default = default[c("auc", "se")], corrected = corrected[c("auc", "se")])
+```
+
+    ##            auc     se
+    ## default   1.75 0.0625
+    ## corrected 1.75 0.1250
 
 ## Two-sample Problem
 

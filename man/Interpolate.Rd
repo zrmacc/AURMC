@@ -25,7 +25,8 @@ Interpolate(
 for censoring, 1 for a measurement, 2 for death. Each subject should have
 an observation-terminating event, either censoring or death.}
 
-\item{rm_na}{Remove records interpolated to NA?}
+\item{rm_na}{If TRUE, drop rows with missing values, except for the
+baseline row (when on the grid) and the recorded end-of-follow-up row.}
 
 \item{time_name}{Name of column containing the observation time.}
 
@@ -37,12 +38,14 @@ interpolated value.
 }
 \description{
 Linearly interpolates between each subject's measurements.
-The input data should contain no missing values.
+At recorded times on the output grid, the recorded values are retained.
+Between two observations, the interpolated value is missing if either
+observation has a missing value.
 }
 \section{Notes}{
 
-The grid of points will be augmented to include the time of each
-subjects observation terminating event.
+The output grid includes each subject's recorded end-of-follow-up time.
+Include time zero in \code{grid} when using the result as input to \code{AURMC()}.
 }
 
 \examples{

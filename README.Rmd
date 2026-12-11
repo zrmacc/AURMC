@@ -10,7 +10,7 @@ output:
 <!-- badges: end -->
 
 Zachary R. McCaw <br>
-Updated: 2026-10-06
+Updated: 2026-12-10
 
 ```{r global_options, include=FALSE}
 knitr::opts_chunk$set(cache = FALSE)
@@ -122,6 +122,22 @@ data <- AURMC::GenData(
   value_mean = 1.0
 )
 AURMC::AURMC(data, tau = 2.0)
+```
+
+### Tied terminal events
+
+Use `km_correction = TRUE` when a substantial fraction of the risk set has a terminal event at the same recorded time. Here, two of four subjects die at time 1. The correction affects the standard error while preserving the area estimate.
+
+```{r}
+tied <- data.frame(
+  idx = rep(1:4, each = 2),
+  time = c(0, 1, 0, 1, 0, 2, 0, 2),
+  status = c(1, 2, 1, 2, 1, 0, 1, 0),
+  value = 1
+)
+default <- AURMC::AURMC(tied, tau = 2)
+corrected <- AURMC::AURMC(tied, tau = 2, km_correction = TRUE)
+rbind(default = default[c("auc", "se")], corrected = corrected[c("auc", "se")])
 ```
 
 ## Two-sample Problem

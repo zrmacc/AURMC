@@ -4,11 +4,13 @@
 #' Interpolate
 #' 
 #' Linearly interpolates between each subject's measurements.
-#' The input data should contain no missing values. 
+#' At recorded times on the output grid, the recorded values are retained.
+#' Between two observations, the interpolated value is missing if either
+#' observation has a missing value.
 #'
 #' @section Notes:
-#' The grid of points will be augmented to include the time of each
-#' subjects observation terminating event.
+#' The output grid includes each subject's recorded end-of-follow-up time.
+#' Include time zero in `grid` when using the result as input to `AURMC()`.
 #'  
 #' @param data Data.frame.
 #' @param grid Grid of unique points at which to interpolate.
@@ -16,7 +18,8 @@
 #' @param status_name Name of column containing the status. Must be coded as 0
 #'   for censoring, 1 for a measurement, 2 for death. Each subject should have
 #'   an observation-terminating event, either censoring or death.
-#' @param rm_na Remove records interpolated to NA?
+#' @param rm_na If TRUE, drop rows with missing values, except for the
+#'   baseline row (when on the grid) and the recorded end-of-follow-up row.
 #' @param time_name Name of column containing the observation time.
 #' @param value_name Name of the column containing the measurement.
 #' @return A data.frame containing subject index, status, time, and the
@@ -60,14 +63,8 @@ Interpolate <- function(
   data <- PrepareEstimatorInput(data)
   InputCheck(data, check_arm = FALSE)
   
-  # Union grid with each subject's last time.
-  idx <- time <- last_time <- NULL
-  last_times <- data %>%
-    dplyr::group_by(idx) %>%
-    dplyr::summarise(
-      last_time = max(time)
-    ) %>%
-    dplyr::pull(last_time)
+  # Prepared records are ordered by subject and then time.
+  last_times <- data$time[!duplicated(data$idx, fromLast = TRUE)]
   grid <- c(grid, last_times)
   grid <- sort(unique(grid))
   
@@ -80,11 +77,13 @@ Interpolate <- function(
     value = data$value
   )
   
-  # Remove NA.
+  # Retain the recorded endpoint even when its outcome is missing. Rows
+  # after follow-up share its status, so identify the endpoint by exact time.
   if (rm_na) {
-    value <- NULL
-    interpolated <- interpolated %>%
-      dplyr::filter(!is.na(value))
+    endpoint <- last_times[interpolated$idx]
+    keep <- !is.na(interpolated$value) | interpolated$time == 0 | interpolated$time == endpoint
+    interpolated <- interpolated[keep, , drop = FALSE]
+    rownames(interpolated) <- NULL
   }
   
   # Restore original index.

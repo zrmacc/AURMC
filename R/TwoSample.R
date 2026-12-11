@@ -118,6 +118,9 @@ DiffRatio <- function(arm0, arm1, alpha = 0.05) {
 #' @param tau Truncation time.
 #' @param time_name Name of column containing the observation time.
 #' @param value_name Name of the column containing the measurement.
+#' @param km_correction If TRUE, use the exact Kaplan-Meier product derivative
+#'   in each arm's influence calculation. This affects the arm and contrast
+#'   inference. The default FALSE uses the small-hazard approximation.
 #' @return An object of class `AURMC` containing arm-specific estimates
 #'   and difference and ratio contrasts. Ratio inference is returned as
 #'   `NA` when either arm-specific area is non-positive.
@@ -143,7 +146,8 @@ CompareAURMCs <- function(
   status_name = "status",
   tau = NULL,
   time_name = "time",
-  value_name = "value"
+  value_name = "value",
+  km_correction = FALSE
 ) {
   if (length(alpha) != 1 || !is.finite(alpha) || alpha <= 0 || alpha >= 1) {
     stop("`alpha` must be a single number strictly between 0 and 1.", call. = FALSE)
@@ -194,7 +198,8 @@ CompareAURMCs <- function(
     int_method = int_method,
     perturbations = perturbations,
     random_state = random_state,
-    tau = tau
+    tau = tau,
+    km_correction = km_correction
   )
   arm0 <- arm0 %>%
     tibble::add_column(.after = "method", arm = 0)
@@ -206,7 +211,8 @@ CompareAURMCs <- function(
     int_method = int_method,
     perturbations = perturbations,
     random_state = random_state,
-    tau = tau
+    tau = tau,
+    km_correction = km_correction
   )
   arm1 <- arm1 %>%
     tibble::add_column(.after = "method", arm = 1)

@@ -4,9 +4,9 @@
 #' Tabulate Value Matrix R
 #'
 #' Tabulate \eqn{D_{i}(t)} with subjects as rows and evaluation times as columns.
-#'  
+#'
 #' @param eval_times Evaluation times.
-#' @param idx Unique subject index. 
+#' @param idx Unique subject index.
 #' @param time Observation time.
 #' @param value Observation value.
 #' @return Numeric matrix.
@@ -125,6 +125,25 @@ CalcMartingaleR <- function(haz, idx, status, time, unique_times) {
     .Call(`_AURMC_CalcMartingaleR`, haz, idx, status, time, unique_times)
 }
 
+#' Estimate the Area and Subject Influence Together
+#'
+#' Computes the package's one-sample estimator and influence function using
+#' intervals of constant carried values and cumulative risk-set contributions.
+#'
+#' @param idx Consecutive subject indices, grouped and ordered by time within subject.
+#' @param status Record status, coded as 0 (censoring), 1 (measurement), or 2 (death).
+#' @param time Non-negative record times.
+#' @param value Numeric values, with missing updates carried forward.
+#' @param trunc_time Positive truncation time within observed follow-up.
+#' @param int_method Quadrature rule, one of "left", "right", or "trapezoid".
+#' @param km_correction Use the exact Kaplan-Meier product derivative?
+#' @return List with the area, subject influence values in index order, and
+#'   a roundoff threshold for detecting degenerate multiplier inference.
+#' @noRd
+AURMCFitR <- function(idx, status, time, value, trunc_time, int_method, km_correction = FALSE) {
+    .Call(`_AURMC_AURMCFitR`, idx, status, time, value, trunc_time, int_method, km_correction)
+}
+
 #' Influence Function R
 #' 
 #' Influence function contributions for the AUC. Includes the three component
@@ -137,9 +156,20 @@ CalcMartingaleR <- function(haz, idx, status, time, unique_times) {
 #' @param trunc_time Truncation time? Optional. If omitted, defaults
 #' to the maximum evaluation time.
 #' @param value Observation value.
+#' @param km_correction Use the exact Kaplan-Meier product derivative?
 #' @return Data.frame.
-InfluenceR <- function(idx, status, time, trunc_time, value, int_method = "trapezoid") {
-    .Call(`_AURMC_InfluenceR`, idx, status, time, trunc_time, value, int_method)
+InfluenceR <- function(idx, status, time, trunc_time, value, int_method = "trapezoid", km_correction = FALSE) {
+    .Call(`_AURMC_InfluenceR`, idx, status, time, trunc_time, value, int_method, km_correction)
+}
+
+#' Perturb Previously Computed Subject Influence Values
+#'
+#' @param psi Subject influence values in subject index order.
+#' @param perturbations Number of Gaussian multiplier replicates.
+#' @return The mean weighted influence for each replicate.
+#' @noRd
+PerturbInfluenceR <- function(psi, perturbations) {
+    .Call(`_AURMC_PerturbInfluenceR`, psi, perturbations)
 }
 
 #' Perturbation R
@@ -167,7 +197,7 @@ PerturbationR <- function(idx, perturbations, status, time, trunc_time, value, i
 #' Interpolation R
 #'  
 #' Linearly interpolates between each subject's measurements.
-#' The input data should contain no missing values. 
+#' Exact grid matches retain the recorded value, even next to a missing knot.
 #'  
 #' @param grid Grid of unique points at which to interpolate.
 #' @param idx Unique subject index. 

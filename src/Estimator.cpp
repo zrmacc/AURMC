@@ -1,6 +1,9 @@
 // [[Rcpp::depends(RcppArmadillo)]]
 #include <RcppArmadillo.h>
+#include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 
 // For debugging: Rcpp::Rcout << << std::endl; 
 
@@ -89,73 +92,6 @@ arma::colvec IntegrationWeights(
 // Value matrix.
 // ----------------------------------------------------------------------------
 
-//' Tabulate Value Matrix R
-//'
-//' Tabulate \eqn{D_{i}(t)} with subjects as rows and evaluation times as columns.
-//'  
-//' @param eval_times Evaluation times.
-//' @param idx Unique subject index. 
-//' @param time Observation time.
-//' @param value Observation value.
-//' @return Numeric matrix.
-// [[Rcpp::export]]
-
-SEXP ValueMatrixR(
-    const arma::colvec eval_times,
-    const arma::colvec idx,
-    const arma::colvec time,
-    const arma::colvec value
-){
-  
-  // Subjects.
-  const arma::colvec unique_idx = arma::unique(idx);
-  const int n = unique_idx.size();
-  
-  // Create a subject by evaluation times matrix, where
-  // D(i, t) is subject i's current value at time t.
-  const int n_times = eval_times.size();
-  arma::mat dmat = arma::zeros(n, n_times);
-  
-  // Loop over subjects.
-  for(int i = 0; i < n; i++) {
-    
-    // Current subject.
-    arma::uvec subj_indices = arma::find(idx == unique_idx(i));
-    arma::colvec subj_times = time.elem(subj_indices);
-    arma::colvec subj_values = value.elem(subj_indices);
-    
-    // Initialize.
-    double current_value = 0;
-    double next_value = 0;
-
-    // Loop over evaluation times.
-    for(int j = 0; j < n_times; j++) {
-
-      double current_time = eval_times(j);
-
-      arma::uvec indices = arma::find(subj_times <= current_time);
-      if (!indices.is_empty()) {
-        next_value = subj_values(indices(indices.n_elem - 1));
-      }
-
-      if (std::isfinite(next_value)) {
-        current_value = next_value;
-      }
-
-      dmat(i, j) = current_value;
-
-      if (arma::all(subj_times <= current_time)) {
-        break;
-      }
-    }
-  }
-  return Rcpp::wrap(dmat);
-}
-
-
-// ----------------------------------------------------------------------------
-
-
 // Tabulate Value Matrix Cpp
 //
 // Tabulate \eqn{D_{i}(t)} with subjects as rows and evaluation times as columns.
@@ -189,6 +125,7 @@ arma::mat ValueMatrixCpp(
     arma::uvec subj_indices = arma::find(idx == unique_idx(i));
     arma::colvec subj_times = time.elem(subj_indices);
     arma::colvec subj_values = value.elem(subj_indices);
+    const double last_time = subj_times.max();
     
     // Initialize.
     double current_value = 0;
@@ -197,7 +134,11 @@ arma::mat ValueMatrixCpp(
     // Loop over evaluation times.
     for(int j = 0; j < n_times; j++) {
 
-      double current_time = eval_times(j);
+      const double current_time = eval_times(j);
+      // When the grid skips the endpoint, the first later column stays zero.
+      if (current_time > last_time) {
+        break;
+      }
 
       arma::uvec indices = arma::find(subj_times <= current_time);
       if (!indices.is_empty()) {
@@ -210,12 +151,33 @@ arma::mat ValueMatrixCpp(
 
       dmat(i, j) = current_value;
 
-      if (arma::all(subj_times <= current_time)) {
+      if (current_time == last_time) {
         break;
       }
     }
   }
   return dmat;
+}
+
+
+//' Tabulate Value Matrix R
+//'
+//' Tabulate \eqn{D_{i}(t)} with subjects as rows and evaluation times as columns.
+//'
+//' @param eval_times Evaluation times.
+//' @param idx Unique subject index.
+//' @param time Observation time.
+//' @param value Observation value.
+//' @return Numeric matrix.
+// [[Rcpp::export]]
+
+SEXP ValueMatrixR(
+    const arma::colvec eval_times,
+    const arma::colvec idx,
+    const arma::colvec time,
+    const arma::colvec value
+){
+  return Rcpp::wrap(ValueMatrixCpp(eval_times, idx, time, value));
 }
 
 
@@ -1094,22 +1056,23 @@ arma::mat CalcMartingaleCpp(
 
 // Calculate I1
 //
-// Calculate \eqn{I_{1,i} = \int_{0}^{\tau} -\mu(t; \tau) dM_{i}(t) / y(t)}.
+// Integrate the martingale increments against the weighted survival tail.
 // 
 // @param dm Matrix of dM_{i}(t).
 // @param mu Vector of mu(t; tau).
-// @param y Vector of y(t).
+// @param survival_risk Denominator y(t), or y(t) times 1 - hazard(t) for the
+// product derivative. At an absorbing jump the tail is zero.
 // @return Vector with I1 for each subject.
 arma::colvec CalcI1Cpp(
     const arma::mat dm,
     const arma::colvec mu,
-    const arma::colvec y
+    const arma::colvec survival_risk
 ) {
   int n = dm.n_rows;
   arma::colvec out = arma::zeros(n);
   for(int i=0; i<n; i++) {
     arma::colvec dmi = arma::trans(dm.row(i));
-    out(i) = -1 * arma::sum(mu % dmi / y);
+    out(i) = -1 * arma::sum(mu % dmi / survival_risk);
   }
   return out;
 }
@@ -1185,6 +1148,205 @@ arma::colvec CalcI3Cpp(
 
 // ----------------------------------------------------------------------------
 
+namespace {
+
+// A carried value occupies grid points [first, past_last) for one subject.
+struct ValueInterval {
+  arma::uword subject;
+  arma::uword first;
+  arma::uword past_last;
+  double value;
+};
+
+// Visit the disjoint, aligned blocks that cover an interval in the tree.
+// Leaves start at leaf_base, and each parent covers its two child blocks.
+template <typename Visit>
+void ForValueBlocks(const ValueInterval& interval, arma::uword leaf_base, Visit visit) {
+  arma::uword first = leaf_base + interval.first;
+  arma::uword past_last = leaf_base + interval.past_last;
+  while (first < past_last) {
+    if (first % 2 != 0) {
+      visit(first++);
+    }
+    if (past_last % 2 != 0) {
+      visit(--past_last);
+    }
+    first /= 2;
+    past_last /= 2;
+  }
+}
+
+} // namespace
+
+//' Estimate the Area and Subject Influence Together
+//'
+//' Computes the package's one-sample estimator and influence function using
+//' intervals of constant carried values and cumulative risk-set contributions.
+//'
+//' @param idx Consecutive subject indices, grouped and ordered by time within subject.
+//' @param status Record status, coded as 0 (censoring), 1 (measurement), or 2 (death).
+//' @param time Non-negative record times.
+//' @param value Numeric values, with missing updates carried forward.
+//' @param trunc_time Positive truncation time within observed follow-up.
+//' @param int_method Quadrature rule, one of "left", "right", or "trapezoid".
+//' @param km_correction Use the exact Kaplan-Meier product derivative?
+//' @return List with the area, subject influence values in index order, and
+//'   a roundoff threshold for detecting degenerate multiplier inference.
+//' @noRd
+// [[Rcpp::export]]
+Rcpp::List AURMCFitR(
+    const arma::uvec& idx,
+    const arma::vec& status,
+    const arma::vec& time,
+    const arma::vec& value,
+    const double trunc_time,
+    const std::string& int_method,
+    const bool km_correction = false
+) {
+  const arma::uword rows = idx.n_elem;
+  if (rows == 0 || status.n_elem != rows || time.n_elem != rows || value.n_elem != rows ||
+      idx.back() == 0 || idx.back() > rows) {
+    Rcpp::stop("Invalid dimensions or subject indices for the prepared input.");
+  }
+  // The validated input includes baseline and at least one time at or beyond tau.
+  const arma::vec grid = arma::unique(arma::clamp(time, 0.0, trunc_time));
+  const arma::vec weights = IntegrationWeights(grid, int_method);
+  const arma::uword m = grid.n_elem;
+  const arma::uword n = idx.back();
+  arma::uvec last_grid(n);
+  arma::uvec endings(m, arma::fill::zeros);
+  arma::uvec deaths(m, arma::fill::zeros);
+  std::vector<bool> observed_death(n, false);
+  std::vector<ValueInterval> intervals;
+
+  for (arma::uword begin = 0, subject = 0; begin < rows; ++subject) {
+    if (subject >= n || idx(begin) != subject + 1) {
+      Rcpp::stop("Expected consecutive indices sorted by subject.");
+    }
+    arma::uword end = begin + 1;
+    while (end < rows && idx(end) == idx(begin)) {
+      ++end;
+    }
+    const double end_time = time(end - 1);
+    const arma::uword past_last = std::upper_bound(grid.begin(), grid.end(), end_time) - grid.begin();
+    if (past_last == 0) {
+      Rcpp::stop("Subject follow-up ends before the evaluation grid.");
+    }
+    last_grid(subject) = past_last - 1;
+    if (end_time <= trunc_time) {
+      ++endings(past_last - 1);
+      // The terminating record can be followed by a measurement at the same time.
+      for (arma::uword row = end; row > begin && time(row - 1) == end_time; --row) {
+        if (status(row - 1) == 2.0) {
+          ++deaths(past_last - 1);
+          observed_death[subject] = true;
+        }
+      }
+    }
+
+    double carried = 0.0;
+    arma::uword start = 0;
+    for (arma::uword row = begin; row < end && time(row) <= trunc_time; ++row) {
+      // Select the last record of a tie before deciding whether its update is missing.
+      if ((row + 1 < end && time(row + 1) == time(row)) || !std::isfinite(value(row))) {
+        continue;
+      }
+      if (value(row) == carried) {
+        continue;
+      }
+      const arma::uword next = std::lower_bound(grid.begin(), grid.end(), time(row)) - grid.begin();
+      if (carried != 0.0) {
+        intervals.push_back({subject, start, next, carried});
+      }
+      carried = value(row);
+      start = next;
+    }
+    if (carried != 0.0) {
+      intervals.push_back({subject, start, past_last, carried});
+    }
+    begin = end;
+  }
+
+  // Propagate block totals to the leaves to obtain the outcome sum at each time.
+  // Direct block sums also prevent a large expired outcome from affecting later totals.
+  arma::uword leaf_base = 1;
+  while (leaf_base < m) {
+    leaf_base *= 2;
+  }
+  arma::vec blocks(2 * leaf_base, arma::fill::zeros);
+  double value_scale = 0.0;
+  for (const auto& interval : intervals) {
+    value_scale = std::max(value_scale, std::abs(interval.value));
+    ForValueBlocks(interval, leaf_base, [&](arma::uword block) {
+      blocks(block) += interval.value;
+    });
+  }
+  for (arma::uword block = 2; block < leaf_base + m; ++block) {
+    blocks(block) += blocks(block / 2);
+  }
+
+  // Risk sets include the terminating time. Survival uses only earlier hazards.
+  // Replace each leaf total with the integration weight for a carried value.
+  arma::vec survival_risk(m), hazard(m), area_terms(m), risk_area(m);
+  double survival = 1.0;
+  arma::uword at_risk = n;
+  double risk_prefix = 0.0;
+  for (arma::uword j = 0; j < m; ++j) {
+    const double y = static_cast<double>(at_risk) / n;
+    hazard(j) = static_cast<double>(deaths(j)) / at_risk;
+    const double d = blocks(leaf_base + j) / n;
+    area_terms(j) = weights(j) * (survival * (d / y));
+    risk_prefix += area_terms(j) / y;
+    risk_area(j) = risk_prefix;
+    blocks(leaf_base + j) = weights(j) * survival / y;
+    // The product derivative omits the perturbed survival factor 1 - hazard.
+    // Count the risk set minus deaths at this time, before removing censorings.
+    survival_risk(j) = km_correction ? static_cast<double>(at_risk - deaths(j)) / n : y;
+    survival *= 1.0 - hazard(j);
+    at_risk -= endings(j);
+  }
+
+  for (arma::uword block = leaf_base - 1; block > 0; --block) {
+    blocks(block) = blocks(2 * block) + blocks(2 * block + 1);
+  }
+  arma::vec psi(n, arma::fill::zeros);
+  for (const auto& interval : intervals) {
+    double weight = 0.0;
+    ForValueBlocks(interval, leaf_base, [&](arma::uword block) {
+      weight += blocks(block);
+    });
+    psi(interval.subject) += interval.value * weight;
+  }
+
+  // The value and risk influence components have opposite common constants.
+  // The far-right hazard has no effect on later grid values if everyone dies.
+  arma::vec mortality_weight(m), mortality_area(m);
+  double tail = 0.0;
+  for (arma::uword j = m; j > 0; --j) {
+    const double denominator = survival_risk(j - 1);
+    mortality_weight(j - 1) = denominator > 0.0 ? tail / denominator : 0.0;
+    tail += area_terms(j - 1);
+  }
+  double mortality_prefix = 0.0;
+  for (arma::uword j = 0; j < m; ++j) {
+    mortality_prefix += hazard(j) * mortality_weight(j);
+    mortality_area(j) = mortality_prefix;
+  }
+  for (arma::uword subject = 0; subject < n; ++subject) {
+    const arma::uword last = last_grid(subject);
+    const double death_jump = observed_death[subject] ? mortality_weight(last) : 0.0;
+    psi(subject) = (mortality_area(last) - death_jump) + (psi(subject) - risk_area(last));
+  }
+
+  // Outcome magnitude times integration window gives the scale of the area.
+  // Inflate machine epsilon for accumulation over subjects and grid points.
+  const double roundoff = std::numeric_limits<double>::epsilon() *
+    (16.0 + n + m) * value_scale * trunc_time;
+  return Rcpp::List::create(Rcpp::Named("auc") = arma::sum(area_terms),
+                            Rcpp::Named("psi") = psi,
+                            Rcpp::Named("roundoff") = roundoff);
+}
+
 
 //' Influence Function R
 //' 
@@ -1198,6 +1360,7 @@ arma::colvec CalcI3Cpp(
 //' @param trunc_time Truncation time? Optional. If omitted, defaults
 //' to the maximum evaluation time.
 //' @param value Observation value.
+//' @param km_correction Use the exact Kaplan-Meier product derivative?
 //' @return Data.frame.
 // [[Rcpp::export]]
 
@@ -1207,7 +1370,8 @@ SEXP InfluenceR(
     const arma::colvec time,
     const double trunc_time,
     const arma::colvec value,
-    const std::string int_method = "trapezoid"
+    const std::string int_method = "trapezoid",
+    const bool km_correction = false
 ){
   
   // Subjects.
@@ -1237,8 +1401,14 @@ SEXP InfluenceR(
   const arma::mat dm = CalcMartingaleCpp(haz, idx, status, time, unique_times);
   // Rcpp::Rcout << dm << std::endl; 
   
-  // Calculate I1.
-  const arma::colvec i1 = CalcI1Cpp(dm, mu, y);
+  // An absorbing jump occurs at the last grid point, where the later tail
+  // is zero. A unit denominator there avoids dividing that zero tail by zero.
+  arma::colvec survival_risk = y;
+  if (km_correction) {
+    survival_risk %= (1.0 - haz);
+    survival_risk.replace(0.0, 1.0);
+  }
+  const arma::colvec i1 = CalcI1Cpp(dm, mu, survival_risk);
   // Rcpp::Rcout << i1 << std::endl; 
   
   // Calculate value matrix.
@@ -1351,6 +1521,26 @@ arma::colvec InfluenceCpp(
 
 // ----------------------------------------------------------------------------
 
+//' Perturb Previously Computed Subject Influence Values
+//'
+//' @param psi Subject influence values in subject index order.
+//' @param perturbations Number of Gaussian multiplier replicates.
+//' @return The mean weighted influence for each replicate.
+//' @noRd
+// [[Rcpp::export]]
+arma::colvec PerturbInfluenceR(const arma::colvec& psi, const int perturbations) {
+  if (psi.is_empty() || perturbations < 0) {
+    Rcpp::stop("Perturbation requires subject influence values and a non-negative replicate count.");
+  }
+  arma::colvec out(perturbations);
+  arma::colvec weights(psi.n_elem);
+  for (int i = 0; i < perturbations; ++i) {
+    weights = arma::randn(psi.n_elem);
+    out(i) = arma::mean(psi % weights);
+  }
+  return out;
+}
+
 //' Perturbation R
 //'  
 //' Generates realizations of \eqn{\frac{1}{n}\sum_{i=1}^{n}\psi_{i}w_{i}},
@@ -1381,17 +1571,9 @@ SEXP PerturbationR(
     const std::string int_method = "trapezoid"
 ){
 
-  arma::colvec out = arma::zeros(perturbations);
-  arma::colvec psi = InfluenceCpp(
+  const arma::colvec psi = InfluenceCpp(
     idx, int_method, status, time, trunc_time, value);
-  arma::colvec weights(psi.size());
-  
-  for(int i=0; i<perturbations; i++) {
-    weights = arma::randn(psi.size());
-    out(i) = arma::mean(psi % weights);
-  }
-  
-  return Rcpp::wrap(out);
+  return Rcpp::wrap(PerturbInfluenceR(psi, perturbations));
 }
 
 
@@ -1401,7 +1583,7 @@ SEXP PerturbationR(
 //' Interpolation R
 //'  
 //' Linearly interpolates between each subject's measurements.
-//' The input data should contain no missing values. 
+//' Exact grid matches retain the recorded value, even next to a missing knot.
 //'  
 //' @param grid Grid of unique points at which to interpolate.
 //' @param idx Unique subject index. 
@@ -1425,6 +1607,7 @@ SEXP InterpolateR(
   
   // Output structure.
   int n_points = grid.size();
+  const bool sorted_grid = grid.is_sorted();
   arma::colvec out_idx = arma::zeros(n * n_points);
   arma::colvec out_status = arma::ones(n * n_points);
   arma::colvec out_time = arma::zeros(n * n_points);
@@ -1445,15 +1628,27 @@ SEXP InterpolateR(
     double final_status = arma::as_scalar(subj_status.elem(final_key));
     arma::colvec subj_value = value.elem(arma::find(idx == unique_idx(i)));
     
-    // Interpolation points.
+    // Use the same unique knots as Armadillo's linear interpolation.
+    const arma::uvec knots = arma::find_unique(subj_time, false);
+    const arma::vec knot_times = subj_time.elem(knots);
+    const arma::vec knot_values = subj_value.elem(knots);
     arma::colvec yhat;
-    arma::interp1(subj_time, subj_value, grid, yhat, "linear");
+    arma::interp1(knot_times, knot_values, grid, yhat, sorted_grid ? "*linear" : "linear");
     
     // Align status to grid.
     subj_status = arma::ones(n_points);
     for(int j=0; j<n_points; j++) {
-      if(grid(j) >= final_time) {
+      const double eval_time = grid(j);
+      if (eval_time >= final_time) {
         subj_status(j) = final_status;
+      }
+      // At an exact knot, a missing neighbor can otherwise propagate through
+      // a term with interpolation weight zero and erase the observed value.
+      if (std::isnan(yhat(j)) && eval_time <= final_time) {
+        const auto knot = std::lower_bound(knot_times.begin(), knot_times.end(), eval_time);
+        if (knot != knot_times.end() && *knot == eval_time) {
+          yhat(j) = knot_values(knot - knot_times.begin());
+        }
       }
     }
     

@@ -62,3 +62,19 @@ test_that("CompareAURMCs print/show do not error.", {
   expect_error(print(out), NA)
   expect_error(show(out), NA)
 })
+
+test_that("CompareAURMCs uses the Kaplan-Meier correction in both arms and the contrasts", {
+  reference <- data.frame(
+    idx = rep(1:4, each = 2L), arm = 0, time = c(0, 1, 0, 1, 0, 2, 0, 2),
+    status = c(1, 2, 1, 2, 1, 0, 1, 0), value = 1
+  )
+  treatment <- transform(reference, idx = idx + 4, arm = 1, value = 2)
+  data <- rbind(reference, treatment)
+  default <- CompareAURMCs(data, perturbations = 99L)
+  corrected <- CompareAURMCs(data, perturbations = 99L, km_correction = TRUE)
+
+  expect_equal(corrected@Arm0$se, 2 * default@Arm0$se)
+  expect_equal(corrected@Arm1$se, 2 * default@Arm1$se)
+  expect_equal(corrected@Contrast$se, 2 * default@Contrast$se)
+  expect_identical(corrected@Contrast$est, default@Contrast$est)
+})

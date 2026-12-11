@@ -5,7 +5,7 @@
 \title{Interpolation R
 
 Linearly interpolates between each subject's measurements.
-The input data should contain no missing values.}
+Exact grid matches retain the recorded value, even next to a missing knot.}
 \usage{
 InterpolateR(grid, idx, status, time, value)
 }
@@ -27,5 +27,5 @@ Data.frame.
 Interpolation R
 
 Linearly interpolates between each subject's measurements.
-The input data should contain no missing values.
+Exact grid matches retain the recorded value, even next to a missing knot.
 }

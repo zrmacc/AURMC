@@ -60,3 +60,27 @@ test_that("Interpolate preserves character identifiers and orders records.", {
   expect_equal(out$value[out$idx == "a"], c(0, 0.5, 1))
   expect_equal(out$value[out$idx == "b"], c(0, -0.5, -1))
 })
+
+test_that("Interpolate keeps the recorded death when its outcome is missing", {
+  data <- data.frame(
+    idx = c(1, 1, 1, 2, 2), status = c(1, 1, 2, 1, 0),
+    time = c(0, 1, 2, 0, 2.5), value = c(2, 4, NA, 3, 3)
+  )
+  out <- Interpolate(data, grid = c(0, 0.5, 1, 1.5, 2.5))
+  subject <- out[out$idx == 1, ]
+
+  # Keep the measured value at time 1, even with the adjacent missing value.
+  # Keep the off-grid death at time 2 and drop rows after it.
+  expect_equal(subject$time, c(0, 0.5, 1, 2))
+  expect_equal(subject$status, c(1, 1, 1, 2))
+  expect_equal(subject$value, c(2, 3, 4, NA))
+  expect_equal(AURMC(out, tau = 2.5, censor_after_last = FALSE)$auc, 7.75)
+})
+
+test_that("Interpolate keeps baseline and censoring rows even with missing values", {
+  data <- data.frame(idx = 1, status = c(1, 0), time = c(0, 1), value = NA_real_)
+  out <- Interpolate(data, grid = c(0, 0.5, 1.5))
+
+  expect_equal(out, data)
+  expect_equal(AURMC(out, tau = 1, censor_after_last = FALSE)$auc, 0)
+})

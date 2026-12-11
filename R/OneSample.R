@@ -19,6 +19,12 @@
 #' @param tau Truncation time.
 #' @param time_name Name of column containing the observation time.
 #' @param value_name Name of the column containing the measurement.
+#' @param km_correction If TRUE, use the exact Kaplan-Meier product derivative
+#'   on the integration grid for Wald and multiplier inference. The default
+#'   FALSE uses the small-hazard approximation.
+#' @details The correction accounts for the size of each terminal-event jump
+#'   in the survival part of the influence function. The area estimate is the
+#'   same under both choices.
 #' @return A data.frame containing the method, truncation time, area estimate,
 #'   standard error, confidence limits, and p-value.
 #' @examples
@@ -41,7 +47,8 @@ AURMC <- function(
   status_name = "status",
   tau = NULL,
   time_name = "time",
-  value_name = "value"
+  value_name = "value",
+  km_correction = FALSE
 ) {
   if (length(alpha) != 1 || !is.finite(alpha) || alpha <= 0 || alpha >= 1) {
     stop("`alpha` must be a single number strictly between 0 and 1.", call. = FALSE)
@@ -51,6 +58,9 @@ AURMC <- function(
       (length(perturbations) != 1 || !is.finite(perturbations) ||
        perturbations < 2 || perturbations != as.integer(perturbations))) {
     stop("`perturbations` must be NULL or an integer of at least 2.", call. = FALSE)
+  }
+  if (!is.logical(km_correction) || length(km_correction) != 1L || is.na(km_correction)) {
+    stop("`km_correction` must be TRUE or FALSE.", call. = FALSE)
   }
   
   # Format input data.
@@ -86,28 +96,27 @@ AURMC <- function(
   # Check input.
   InputCheck(data, check_arm = FALSE)
   
-  # Calculate AUC.
-  auc <- EstimatorR(
+  # Estimate AUC and influence together on the same integration grid.
+  fit_args <- list(
     idx = data$idx,
     status = data$status,
     time = data$time,
     value = data$value,
     int_method = int_method,
-    trunc_time = tau,
-    return_auc = TRUE
+    trunc_time = tau
   )
-  
-  # Calculate SE.
-  n <- length(unique(data$idx))
-  psi <- InfluenceR(
-    idx = data$idx,
-    int_method = int_method,
-    status = data$status,
-    time = data$time,
-    trunc_time = tau,
-    value = data$value
-  )
-  se <- sqrt(mean(psi$psi^2) / n)
+  influence_args <- c(fit_args, list(km_correction = km_correction))
+  fit <- do.call(AURMCFitR, influence_args)
+  # Multiplier tail counts use the sign of the perturbed area. When the area
+  # and influence are both at roundoff scale, use the original summation order.
+  if (!is.null(perturbations) && fit$roundoff > 0 &&
+      isTRUE(abs(fit$auc) <= fit$roundoff) &&
+      isTRUE(max(abs(fit$psi)) <= fit$roundoff)) {
+    fit$auc <- do.call(EstimatorR, c(fit_args, list(return_auc = TRUE)))
+    fit$psi <- do.call(InfluenceR, influence_args)$psi
+  }
+  auc <- fit$auc
+  se <- sqrt(mean(fit$psi^2) / length(fit$psi))
   
   # Asymptotic output.
   z <- stats::qnorm(p = 1 - alpha / 2)
@@ -126,18 +135,10 @@ AURMC <- function(
   out$upper <- out$auc + z * out$se
   out$p <- p
   
-  # Run perturbation.
+  # Reuse the fitted influence values for all multiplier replicates.
   if (!is.null(perturbations)) {
     set.seed(random_state)
-    deltas <- PerturbationR(
-      idx = data$idx,
-      int_method = int_method,
-      perturbations = perturbations,
-      status = data$status,
-      time = data$time,
-      trunc_time = tau,
-      value = data$value
-    )
+    deltas <- PerturbInfluenceR(fit$psi, perturbations)
     
     # Bootstrap SE.
     boot_se <- stats::sd(deltas)

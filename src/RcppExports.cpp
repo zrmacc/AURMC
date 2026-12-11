@@ -135,9 +135,26 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// AURMCFitR
+Rcpp::List AURMCFitR(const arma::uvec& idx, const arma::vec& status, const arma::vec& time, const arma::vec& value, const double trunc_time, const std::string& int_method, const bool km_correction);
+RcppExport SEXP _AURMC_AURMCFitR(SEXP idxSEXP, SEXP statusSEXP, SEXP timeSEXP, SEXP valueSEXP, SEXP trunc_timeSEXP, SEXP int_methodSEXP, SEXP km_correctionSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::uvec& >::type idx(idxSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type status(statusSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type time(timeSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type value(valueSEXP);
+    Rcpp::traits::input_parameter< const double >::type trunc_time(trunc_timeSEXP);
+    Rcpp::traits::input_parameter< const std::string& >::type int_method(int_methodSEXP);
+    Rcpp::traits::input_parameter< const bool >::type km_correction(km_correctionSEXP);
+    rcpp_result_gen = Rcpp::wrap(AURMCFitR(idx, status, time, value, trunc_time, int_method, km_correction));
+    return rcpp_result_gen;
+END_RCPP
+}
 // InfluenceR
-SEXP InfluenceR(const arma::colvec idx, const arma::colvec status, const arma::colvec time, const double trunc_time, const arma::colvec value, const std::string int_method);
-RcppExport SEXP _AURMC_InfluenceR(SEXP idxSEXP, SEXP statusSEXP, SEXP timeSEXP, SEXP trunc_timeSEXP, SEXP valueSEXP, SEXP int_methodSEXP) {
+SEXP InfluenceR(const arma::colvec idx, const arma::colvec status, const arma::colvec time, const double trunc_time, const arma::colvec value, const std::string int_method, const bool km_correction);
+RcppExport SEXP _AURMC_InfluenceR(SEXP idxSEXP, SEXP statusSEXP, SEXP timeSEXP, SEXP trunc_timeSEXP, SEXP valueSEXP, SEXP int_methodSEXP, SEXP km_correctionSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -147,7 +164,20 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const double >::type trunc_time(trunc_timeSEXP);
     Rcpp::traits::input_parameter< const arma::colvec >::type value(valueSEXP);
     Rcpp::traits::input_parameter< const std::string >::type int_method(int_methodSEXP);
-    rcpp_result_gen = Rcpp::wrap(InfluenceR(idx, status, time, trunc_time, value, int_method));
+    Rcpp::traits::input_parameter< const bool >::type km_correction(km_correctionSEXP);
+    rcpp_result_gen = Rcpp::wrap(InfluenceR(idx, status, time, trunc_time, value, int_method, km_correction));
+    return rcpp_result_gen;
+END_RCPP
+}
+// PerturbInfluenceR
+arma::colvec PerturbInfluenceR(const arma::colvec& psi, const int perturbations);
+RcppExport SEXP _AURMC_PerturbInfluenceR(SEXP psiSEXP, SEXP perturbationsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::colvec& >::type psi(psiSEXP);
+    Rcpp::traits::input_parameter< const int >::type perturbations(perturbationsSEXP);
+    rcpp_result_gen = Rcpp::wrap(PerturbInfluenceR(psi, perturbations));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -193,7 +223,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_AURMC_BootstrapSamplesR", (DL_FUNC) &_AURMC_BootstrapSamplesR, 10},
     {"_AURMC_CalcMuR", (DL_FUNC) &_AURMC_CalcMuR, 5},
     {"_AURMC_CalcMartingaleR", (DL_FUNC) &_AURMC_CalcMartingaleR, 5},
-    {"_AURMC_InfluenceR", (DL_FUNC) &_AURMC_InfluenceR, 6},
+    {"_AURMC_AURMCFitR", (DL_FUNC) &_AURMC_AURMCFitR, 7},
+    {"_AURMC_InfluenceR", (DL_FUNC) &_AURMC_InfluenceR, 7},
+    {"_AURMC_PerturbInfluenceR", (DL_FUNC) &_AURMC_PerturbInfluenceR, 2},
     {"_AURMC_PerturbationR", (DL_FUNC) &_AURMC_PerturbationR, 7},
     {"_AURMC_InterpolateR", (DL_FUNC) &_AURMC_InterpolateR, 5},
     {NULL, NULL, 0}

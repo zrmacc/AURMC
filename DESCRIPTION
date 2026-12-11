@@ -1,6 +1,6 @@
 Package: AURMC
 Title: Area Under the Repeated Measures Curve
-Version: 0.5.0
+Version: 0.6.0
 Authors@R: 
     person(given = "Zachary",
            family = "McCaw",
